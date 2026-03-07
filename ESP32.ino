@@ -1,69 +1,93 @@
 #include <Wire.h>
 #include <Adafruit_PWMServoDriver.h>
 
-Adafruit_PWMServoDriver pca = Adafruit_PWMServoDriver();
+// PCA9685 object
+Adafruit_PWMServoDriver pca = Adafruit_PWMServoDriver(0x40);
 
-#define SERVO_MIN  150
-#define SERVO_MAX  600
+// EMG input pin
+const int EMG_PIN = 34;
 
-// ---------- Servo Control ----------
-void setServo(int channel, int angle) {
-  int pulse = map(angle, 0, 180, SERVO_MIN, SERVO_MAX);
-  pca.setPWM(channel, 0, pulse);
-  Serial.print("Servo ");
-  Serial.print(channel);
-  Serial.print(" -> ");
-  Serial.println(angle);
-}
+// servo channels
+const int THUMB  = 0;
+const int INDEX  = 1;
+const int MIDDLE = 2;
+const int RING   = 3;
+const int PINKY  = 4;
 
-void openHand() {
-  Serial.println("Opening hand...");
-  for (int i = 0; i < 5; i++)
-    setServo(i, 0);
-}
+// servo pulse limits
+#define SERVO_OPEN 150
+#define SERVO_CLOSE 600
 
-void closeHand() {
-  Serial.println("Closing hand...");
-  for (int i = 0; i < 5; i++)
-    setServo(i, 180);
-}
+// EMG thresholds
+int EMG_REST = 200;
+int EMG_MAX  = 650;
 
-void pinch() {
-  Serial.println("Pinch gesture...");
-  setServo(0, 180);  // thumb
-  setServo(1, 180);  // index
-  setServo(2, 0);
-  setServo(3, 0);
-  setServo(4, 0);
-}
-
-// ---------- Setup ----------
-void setup() {
+void setup()
+{
   Serial.begin(115200);
-  Wire.begin(21, 22);   // SDA, SCL
 
+  pinMode(EMG_PIN, INPUT);
+
+  // start I2C
+  Wire.begin(21,22);
+
+  // start PCA9685
   pca.begin();
   pca.setPWMFreq(50);
 
-  Serial.println("ESP32 Motor Controller Ready");
+  Serial.println("EMG Control System Started");
 }
 
-// ---------- Main Loop ----------
-void loop() {
-  if (Serial.available()) {
-    String cmd = Serial.readStringUntil('\n');
-    cmd.trim();
+void setFinger(int channel, int pulse)
+{
+  pca.setPWM(channel, 0, pulse);
+}
 
-    if (cmd == "OPEN")
-      openHand();
+void setHand(int pulse)
+{
+  setFinger(THUMB, pulse);
+  setFinger(INDEX, pulse);
+  setFinger(MIDDLE, pulse);
+  setFinger(RING, pulse);
+  setFinger(PINKY, pulse);
+}
 
-    else if (cmd == "CLOSE")
-      closeHand();
+int readEMG()
+{
+  int total = 0;
 
-    else if (cmd == "PINCH")
-      pinch();
-
-    else
-      Serial.println("Unknown command");
+  // simple smoothing
+  for(int i=0;i<10;i++)
+  {
+    total += analogRead(EMG_PIN);
   }
+
+  return total/10;
+}
+
+void loop()
+{
+  int emgValue = readEMG();
+
+  Serial.print("EMG: ");
+  Serial.println(emgValue);
+
+  int servoPulse;
+
+  if(emgValue < EMG_REST)
+  {
+    servoPulse = SERVO_OPEN;
+  }
+  else if(emgValue > EMG_MAX)
+  {
+    servoPulse = SERVO_CLOSE;
+  }
+  else
+  {
+    servoPulse = map(emgValue, EMG_REST, EMG_MAX, SERVO_OPEN, SERVO_CLOSE);
+  }
+
+  setHand(servoPulse);
+
+  delay(20);
 }
